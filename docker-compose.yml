@@ -10,5 +10,7 @@ services:
     environment:
       - DATA_DIR=/app/data
       - STATIONS=2
+      # 两个工位合计的缩图像素上限（每页按原图宽×高计），可在校样页在线调整
+      - PIXEL_BUDGET_LIMIT=16000000
       - MAX_UPLOAD_BYTES=2147483648
     restart: unless-stopped

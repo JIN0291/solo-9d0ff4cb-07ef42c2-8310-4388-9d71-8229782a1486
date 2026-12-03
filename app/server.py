@@ -6,7 +6,9 @@
 - ``GET  /api/jobs``         全部批次状态（轮询）；
 - ``GET  /api/jobs/<id>``    单个批次状态；
 - ``GET  /api/jobs/<id>/sheet``  下载/预览该批样张 PNG（``?dl=1`` 强制附件下载）；
-- ``GET  /api/health``       健康检查与工位占用。
+- ``GET  /api/budget``       缩图像素额度现状（上限/已用/余量/等待页数）；
+- ``POST /api/budget``       在线调整缩图总像素上限（JSON 或表单字段 ``limit``）；
+- ``GET  /api/health``       健康检查、工位占用与额度占用。
 """
 
 from __future__ import annotations
@@ -17,11 +19,13 @@ from typing import Any
 
 from flask import Flask, jsonify, render_template, request, send_file
 
+from .budget import DEFAULT_PIXEL_LIMIT, MAX_PIXEL_LIMIT, MIN_PIXEL_LIMIT
 from .jobs import JobManager
 
 
 def create_app(data_dir: str | Path | None = None,
-               stations: int | None = None) -> Flask:
+               stations: int | None = None,
+               pixel_limit: int | None = None) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = int(
         os.environ.get("MAX_UPLOAD_BYTES", str(2 * 1024 * 1024 * 1024))
@@ -29,7 +33,12 @@ def create_app(data_dir: str | Path | None = None,
 
     data_dir = data_dir or os.environ.get("DATA_DIR", str(Path.cwd() / "data"))
     stations = stations or int(os.environ.get("STATIONS", "2"))
-    manager = JobManager(data_dir=data_dir, stations=stations)
+    pixel_limit = pixel_limit or int(
+        os.environ.get("PIXEL_BUDGET_LIMIT", str(DEFAULT_PIXEL_LIMIT))
+    )
+    manager = JobManager(
+        data_dir=data_dir, stations=stations, pixel_limit=pixel_limit
+    )
     app.extensions["job_manager"] = manager
 
     @app.get("/")
@@ -38,13 +47,46 @@ def create_app(data_dir: str | Path | None = None,
 
     @app.get("/api/health")
     def health() -> Any:
+        budget = manager.budget_status()
         return jsonify(
             ok=True,
             stations=manager.pool.stations,
             active=manager.pool.active_count(),
             queued=manager.pool.queue_size(),
             peak_active=manager.pool.peak_active,
+            pixel_limit=budget["limit"],
+            pixel_used=budget["used"],
+            pixel_available=budget["available"],
+            pixel_held_pages=budget["held_pages"],
+            render_pending=budget["pending"],
+            render_in_flight=budget["in_flight"],
         )
+
+    @app.get("/api/budget")
+    def get_budget() -> Any:
+        return jsonify(manager.budget_status())
+
+    @app.post("/api/budget")
+    def update_budget() -> Any:
+        payload: Any = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            payload = request.form
+        raw = payload.get("limit")
+        try:
+            limit = int(raw)
+        except (TypeError, ValueError):
+            return jsonify(
+                error=f"像素上限必须是整数（{MIN_PIXEL_LIMIT} ~ {MAX_PIXEL_LIMIT}）"
+            ), 400
+        if limit < MIN_PIXEL_LIMIT or limit > MAX_PIXEL_LIMIT:
+            return jsonify(
+                error=f"像素上限需在 {MIN_PIXEL_LIMIT} ~ {MAX_PIXEL_LIMIT} 之间"
+            ), 400
+        change = manager.set_pixel_limit(limit)
+        status = manager.budget_status()
+        status["changed_from"] = change["old"]
+        return jsonify(status)
+
 
     @app.get("/api/jobs")
     def list_jobs() -> Any:

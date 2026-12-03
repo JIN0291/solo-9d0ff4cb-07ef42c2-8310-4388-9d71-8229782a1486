@@ -12,6 +12,11 @@
 
 两个批次的编排线程各自投递任务，全部汇入只有 2 个工位的 :class:`StationPool`，
 因此两批并行派出的任务共享工位、都能跑完；失败批次不影响另一批。
+
+缩图任务在工位池之前还要过一道全局**像素额度**闸门（:class:`PixelBudget`）：
+每页按原图宽×高申请额度，等额度的页停在 :class:`RenderScheduler` 队列里不占工位；
+缩图成功或失败都归还额度，上限可在校样页在线调整（已开工的页照常做完，
+未开工的页按新上限处理）；单页超限时该批失败、不出样张，其它批照常。
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import imaging
+from .budget import DEFAULT_PIXEL_LIMIT, PixelBudget, RenderScheduler
 from .pool import StationPool
 
 TERMINAL_STATUSES = {"done", "failed"}
@@ -160,10 +166,18 @@ def render_page_task(src_path: str, thumb_path: str,
 class JobManager:
     """持有全部批次任务与共享工位池。"""
 
-    def __init__(self, data_dir: str | Path = "data", stations: int = 2) -> None:
+    def __init__(
+        self,
+        data_dir: str | Path = "data",
+        stations: int = 2,
+        pixel_limit: int = DEFAULT_PIXEL_LIMIT,
+    ) -> None:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.pool = StationPool(stations=stations, name_prefix="工位")
+        # 全局像素额度 + 缩图调度器：两个工位合计占用的像素数闸门。
+        self.budget = PixelBudget(pixel_limit)
+        self.scheduler = RenderScheduler(self.budget, self.pool)
         self._jobs: dict[str, Job] = {}
         self._jobs_lock = threading.RLock()
 
@@ -207,7 +221,20 @@ class JobManager:
         raise TimeoutError(f"批次 {job_id} 在 {timeout}s 内未结束")
 
     def shutdown(self) -> None:
+        # 先停调度器，避免关闭工位池后还有新缩图任务投递进来。
+        self.scheduler.shutdown(wait=True)
         self.pool.shutdown()
+
+    # -- 像素额度 -----------------------------------------------------------
+
+    def budget_status(self) -> dict[str, int]:
+        """校样页展示：额度上限、已用、余量、占用页数、等待页数、工位情况。"""
+        status = self.budget.snapshot()
+        status.update(self.scheduler.snapshot())
+        return status
+
+    def set_pixel_limit(self, limit: int) -> dict[str, int]:
+        return self.budget.set_limit(limit)
 
     # -- 编排 ---------------------------------------------------------------
 
@@ -348,12 +375,15 @@ class JobManager:
     def _dispatch_volume_pages(
         self, job: Job, volume: dict[str, Any]
     ) -> list[tuple[Any, dict[str, Any], dict[str, str]]]:
-        """为一册的每一页投递缩图任务，返回 (future, volume, page) 列表。"""
+        """为一册的每一页投递缩图任务，返回 (future, volume, page) 列表。
+
+        缩图任务交给 :class:`RenderScheduler`：调度线程先按原图宽×高申请
+        全局像素额度，有余量才投入工位池；等额度期间不占工位。
+        """
         dispatched: list[tuple[Any, dict[str, Any], dict[str, str]]] = []
         for index, page in enumerate(volume["pages"]):
             thumb_path = job.thumbs_dir / f"{volume['key']}_{index:04d}.jpg"
-            future = self.pool.submit(
-                render_page_task,
+            future = self.scheduler.submit(
                 page["path"],
                 str(thumb_path),
                 volume["name"],

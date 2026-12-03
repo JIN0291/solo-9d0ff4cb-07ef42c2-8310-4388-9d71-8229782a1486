@@ -13,9 +13,15 @@
       <h1>扫描册页缩略样张核对</h1>
       <p class="subtitle">一次提交两批 ZIP：每批按册分成子 ZIP，子包内为 PNG 扫描页；自动缩图并按册名、页名排成一张样张 PNG。</p>
     </div>
-    <div class="station-badge" id="station-badge" title="展开与缩图渲染共用的工位占用">
-      <span class="dot"></span>
-      共用工位 <strong id="station-active">–</strong>/2
+    <div class="topbar-right">
+      <div class="station-badge" id="station-badge" title="展开与缩图渲染共用的工位占用">
+        <span class="dot"></span>
+        共用工位 <strong id="station-active">–</strong>/<span id="station-total">2</span>
+      </div>
+      <div class="station-badge" id="pixel-badge" title="两个工位合计占用的原图像素额度">
+        <span class="dot dot-pixel"></span>
+        像素额度 <strong id="pixel-used">–</strong>/<span id="pixel-limit-badge">–</span>
+      </div>
     </div>
   </div>
 </header>
@@ -50,6 +56,34 @@
     </form>
   </section>
 
+  <section class="card budget-card" aria-labelledby="budget-title">
+    <h2 id="budget-title">缩图像素额度（两个工位合计）</h2>
+    <div class="budget-grid">
+      <div class="budget-gauge">
+        <div class="budget-track"><div class="budget-bar" id="budget-bar"></div></div>
+        <ul class="budget-stats">
+          <li>上限：<strong id="budget-limit">–</strong> 像素</li>
+          <li>已占用：<strong id="budget-used">–</strong> 像素（<span id="budget-held">0</span> 页解码中）</li>
+          <li>余量：<strong id="budget-available">–</strong> 像素</li>
+          <li>等额度的页：<strong id="budget-pending">0</strong>（不占工位，解包/合成照常派工）</li>
+        </ul>
+      </div>
+      <form class="budget-form" id="budget-form">
+        <label for="budget-input">在线调整总像素上限</label>
+        <div class="budget-input-row">
+          <input type="number" id="budget-input" name="limit" min="1" max="1000000000"
+                 step="1" required inputmode="numeric">
+          <button type="submit" class="btn btn-primary" id="budget-save-btn">应用新上限</button>
+        </div>
+        <p class="budget-hint" id="budget-msg" role="alert">
+          每页按原图宽×高占用额度，开工前确认有余量；缩图结束或失败都会归还。
+          改限时已开工的页照常做完，未开工的页按新上限处理；单页超过上限，
+          该批不出样张并在卡片上报出册名、页名和原因。
+        </p>
+      </form>
+    </div>
+  </section>
+
   <section id="jobs-section" aria-live="polite">
     <div class="section-head">
       <h2>批次进度与样张</h2>
@@ -62,7 +96,7 @@
 </main>
 
 <footer class="footer">
-  <div class="wrap">Flask + Pillow · 展开与渲染共用两个工位 · Docker Compose 可启动</div>
+  <div class="wrap">Flask + Pillow · 展开与渲染共用两个工位 · 缩图受全局像素额度闸门控制 · Docker Compose 可启动</div>
 </footer>
 
 <script src="{{ url_for('static', filename='app.js') }}"></script>

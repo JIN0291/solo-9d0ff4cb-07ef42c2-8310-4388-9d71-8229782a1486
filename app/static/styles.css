@@ -40,6 +40,7 @@ html, body {
   box-shadow: var(--shadow);
 }
 .topbar-inner { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.topbar-right { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; flex: none; }
 .topbar h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: .5px; }
 .subtitle { margin: 0; color: rgba(255, 255, 255, .82); max-width: 820px; font-size: 14px; }
 
@@ -61,6 +62,42 @@ html, body {
   background: #7cf29c;
   box-shadow: 0 0 0 4px rgba(124, 242, 156, .18);
 }
+.station-badge .dot-pixel {
+  background: #fbbf24;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, .18);
+}
+
+/* ---------- 像素额度面板 ---------- */
+.budget-card h2 { display: flex; align-items: center; gap: 8px; }
+.budget-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 28px; align-items: start; }
+@media (max-width: 900px) { .budget-grid { grid-template-columns: 1fr; gap: 18px; } }
+.budget-track {
+  height: 14px; background: #edf0f6; border-radius: 999px; overflow: hidden;
+  border: 1px solid var(--line); margin-bottom: 12px;
+}
+.budget-bar {
+  height: 100%; width: 0%; border-radius: 999px;
+  background: linear-gradient(90deg, #4b6bff, #2f54eb);
+  transition: width .4s ease, background .3s ease;
+}
+.budget-bar.warm { background: linear-gradient(90deg, #f59e0b, #d97706); }
+.budget-bar.hot { background: linear-gradient(90deg, #ef4444, #b91c1c); }
+.budget-stats {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px;
+  font-size: 13px; color: var(--ink-soft);
+}
+.budget-stats strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.budget-form label { display: block; font-weight: 700; font-size: 13.5px; margin-bottom: 8px; }
+.budget-input-row { display: flex; gap: 10px; }
+.budget-input-row input {
+  flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 9px;
+  padding: 10px 12px; font-size: 15px; font-family: inherit; font-variant-numeric: tabular-nums;
+}
+.budget-input-row input:focus { outline: 3px solid rgba(47, 84, 235, .25); border-color: var(--primary); }
+.budget-hint { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.6; }
+.budget-hint.ok { color: var(--green); }
+.budget-hint:not(.ok) { color: var(--ink-soft); }
 
 main { padding: 28px 0 48px; }
 

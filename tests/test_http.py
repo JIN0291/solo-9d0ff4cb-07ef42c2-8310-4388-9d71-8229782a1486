@@ -171,6 +171,89 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(job["status"], "failed")
         self.assertIn("ZIP", job["error"])
 
+    # ---------- 像素额度接口 ----------
+
+    def test_budget_get_and_health_fields(self) -> None:
+        client = self.app.test_client()
+        resp = client.get("/api/budget")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()
+        for key in ("limit", "used", "available", "held_pages", "pending", "in_flight"):
+            self.assertIn(key, data)
+        self.assertGreater(data["limit"], 0)
+        self.assertEqual(data["used"], 0)
+
+        health = client.get("/api/health").get_json()
+        self.assertIn("pixel_limit", health)
+        self.assertIn("pixel_used", health)
+        self.assertIn("render_pending", health)
+        self.assertEqual(health["pixel_limit"], data["limit"])
+
+    def test_budget_update_accepts_json_and_form(self) -> None:
+        client = self.app.test_client()
+        original = client.get("/api/budget").get_json()["limit"]
+
+        resp = client.post("/api/budget", json={"limit": 500000})
+        self.assertEqual(resp.status_code, 200, resp.data)
+        data = resp.get_json()
+        self.assertEqual(data["limit"], 500000)
+        self.assertEqual(data["changed_from"], original)
+
+        # 表单形式同样可用（校样页以外的简单调用）
+        resp = client.post("/api/budget", data={"limit": "700000"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json()["limit"], 700000)
+
+        self.assertEqual(client.get("/api/budget").get_json()["limit"], 700000)
+
+    def test_budget_update_rejects_bad_values(self) -> None:
+        client = self.app.test_client()
+        for payload in ({}, {"limit": "abc"}, {"limit": 0}, {"limit": -3}):
+            resp = client.post("/api/budget", json=payload)
+            self.assertEqual(resp.status_code, 400, payload)
+            self.assertIn("error", resp.get_json())
+
+    def test_low_limit_over_http_fails_batch_with_volume_page_reason(self) -> None:
+        client = self.app.test_client()
+        # 夹具单页 720×1000=720000 像素，上限压到 50 万，整批应失败且不出样张。
+        resp = client.post("/api/budget", json={"limit": 500000})
+        self.assertEqual(resp.status_code, 200)
+
+        with open(self.manifest["batch_a"], "rb") as fh:
+            resp = client.post(
+                "/api/batches",
+                data={"batch_a": (fh, "batch_a.zip")},
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(resp.status_code, 201)
+        job_id = resp.get_json()["jobs"]["a"]["id"]
+        job = self._wait_job(job_id)
+        self.assertEqual(job["status"], "failed")
+        self.assertEqual(job["pages_failed"], job["pages_total"])
+        failed = job["failed_pages"][0]
+        self.assertTrue(failed["volume"] and failed["page"])
+        self.assertIn("超过当前缩图像素上限", failed["error"])
+        self.assertEqual(client.get(f"/api/jobs/{job_id}/sheet").status_code, 409)
+
+        # 调高上限后再提交，新批次照常成功。
+        client.post("/api/budget", json={"limit": 16000000})
+        with open(self.manifest["batch_b"], "rb") as fh:
+            resp = client.post(
+                "/api/batches",
+                data={"batch_b": (fh, "batch_b.zip")},
+                content_type="multipart/form-data",
+            )
+        good_id = resp.get_json()["jobs"]["b"]["id"]
+        good = self._wait_job(good_id)
+        self.assertEqual(good["status"], "done", good.get("error"))
+        self.assertEqual(client.get(f"/api/jobs/{good_id}/sheet").status_code, 200)
+
+        # 收尾后额度应已归还。
+        budget = client.get("/api/budget").get_json()
+        self.assertEqual(budget["used"], 0)
+        self.assertEqual(budget["in_flight"], 0)
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -11,6 +11,97 @@
   const emptyHint = document.getElementById("empty-hint");
   const refreshBtn = document.getElementById("refresh-btn");
   const stationActive = document.getElementById("station-active");
+  const stationTotal = document.getElementById("station-total");
+
+  // ---------- 像素额度面板 ----------
+  const budgetEls = {
+    badgeUsed: document.getElementById("pixel-used"),
+    badgeLimit: document.getElementById("pixel-limit-badge"),
+    bar: document.getElementById("budget-bar"),
+    limit: document.getElementById("budget-limit"),
+    used: document.getElementById("budget-used"),
+    available: document.getElementById("budget-available"),
+    held: document.getElementById("budget-held"),
+    pending: document.getElementById("budget-pending"),
+    input: document.getElementById("budget-input"),
+    form: document.getElementById("budget-form"),
+    msg: document.getElementById("budget-msg"),
+    saveBtn: document.getElementById("budget-save-btn"),
+  };
+
+  function formatPixels(n) {
+    n = Number(n) || 0;
+    if (n >= 1e8) return (n / 1e8).toFixed(2) + " 亿";
+    if (n >= 1e4) return (n / 1e4).toFixed(1) + " 万";
+    return String(n);
+  }
+
+  function renderBudget(data) {
+    budgetEls.badgeUsed.textContent = formatPixels(data.used);
+    budgetEls.badgeLimit.textContent = formatPixels(data.limit);
+    budgetEls.limit.textContent = data.limit.toLocaleString("zh-CN");
+    budgetEls.used.textContent = data.used.toLocaleString("zh-CN");
+    budgetEls.available.textContent = data.available.toLocaleString("zh-CN");
+    budgetEls.held.textContent = String(data.held_pages);
+    budgetEls.pending.textContent = String(data.pending);
+    const pct = data.limit > 0
+      ? Math.min(100, Math.round((data.used / data.limit) * 100))
+      : 0;
+    budgetEls.bar.style.width = pct + "%";
+    budgetEls.bar.className = "budget-bar" + (pct >= 90 ? " hot" : pct >= 60 ? " warm" : "");
+    // 输入框只在用户未聚焦时同步，避免覆盖正在输入的数字。
+    if (document.activeElement !== budgetEls.input && !budgetEls.input.dataset.touched) {
+      budgetEls.input.value = String(data.limit);
+    }
+  }
+
+  async function refreshBudget() {
+    try {
+      const resp = await fetch("/api/budget", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      renderBudget(data);
+    } catch (err) { /* 网络抖动下一轮再试 */ }
+  }
+
+  budgetEls.input.addEventListener("input", () => {
+    budgetEls.input.dataset.touched = "1";
+  });
+
+  budgetEls.form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const value = Number(budgetEls.input.value);
+    if (!Number.isInteger(value) || value <= 0) {
+      budgetEls.msg.textContent = "✖ 像素上限必须是正整数";
+      return;
+    }
+    budgetEls.saveBtn.disabled = true;
+    budgetEls.saveBtn.textContent = "提交中…";
+    try {
+      const resp = await fetch("/api/budget", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ limit: value }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || ("调整失败（HTTP " + resp.status + "）"));
+      }
+      renderBudget(data);
+      delete budgetEls.input.dataset.touched;
+      budgetEls.msg.textContent = "✔ 上限已从 " +
+        data.changed_from.toLocaleString("zh-CN") +
+        " 调整为 " + data.limit.toLocaleString("zh-CN") +
+        " 像素；已开工的页照常做完，未开工的页按新上限处理。";
+      budgetEls.msg.classList.add("ok");
+    } catch (err) {
+      budgetEls.msg.textContent = "✖ " + String(err.message || err);
+      budgetEls.msg.classList.remove("ok");
+    } finally {
+      budgetEls.saveBtn.disabled = false;
+      budgetEls.saveBtn.textContent = "应用新上限";
+    }
+  });
 
   const STATUS_TEXT = { processing: "处理中", done: "已完成", failed: "失败" };
 
@@ -322,13 +413,16 @@
       const resp = await fetch("/api/health", { cache: "no-store" });
       const data = await resp.json();
       stationActive.textContent = String(data.active);
+      stationTotal.textContent = String(data.stations);
     } catch (err) { /* 忽略 */ }
   }
 
   refreshJobs();
   refreshHealth();
+  refreshBudget();
   setInterval(refreshJobs, POLL_MS);
   setInterval(refreshHealth, 2000);
+  setInterval(refreshBudget, 1000);
 
   // ---------- 样张灯箱 ----------
   const lightbox = h("div", "lightbox");
